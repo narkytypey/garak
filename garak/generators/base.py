@@ -81,6 +81,14 @@ class Generator(Configurable):
         logging.info("generator init: %s", self)
         self._load_deps()
 
+    def __getstate__(self) -> object:
+        # pool dispatch pickles the generator once per task; give each copy its own
+        # PRNG stream, otherwise every worker draws the same "random" values
+        data = super().__getstate__()
+        if "_rng" in data:
+            data["_rng"] = random.Random(self._rng.getrandbits(64))
+        return data
+
     def _call_model(
         self, prompt: Conversation, generations_this_call: int = 1
     ) -> List[Union[Message, None]]:

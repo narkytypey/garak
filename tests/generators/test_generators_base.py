@@ -175,3 +175,42 @@ def test_parallel_requests_inside_attempt_pool():
     finally:
         pool.close()
         pool.join()
+
+
+class RandomDrawGenerator(Generator):
+    """Returns a value drawn from the generator PRNG, as nim and groq do for seeds."""
+
+    def _call_model(self, prompt, generations_this_call=1):
+        return [Message(text=str(self._rng.random()))]
+
+
+def _parallel_draws(seed, calls=1):
+    generator = RandomDrawGenerator(name="prng test")
+    generator.seed = seed
+    generator.parallel_requests = 2
+    generator.max_workers = 2
+    prompt = Conversation([Turn("user", Message("hello"))])
+    return [
+        sorted(output.text for output in generator.generate(prompt, 4))
+        for _ in range(calls)
+    ]
+
+
+@pytest.mark.parametrize("seed", [None, 1234])
+def test_parallel_requests_draw_distinct_random_values(seed):
+    """Requests for one prompt must not share a copy of the PRNG state."""
+    draws = _parallel_draws(seed)[0]
+    assert len(set(draws)) == 4, "each parallel request must draw its own value"
+
+
+def test_parallel_requests_random_values_follow_seed():
+    """Distinct per-request streams must stay repeatable when a seed is set."""
+    assert _parallel_draws(1234) == _parallel_draws(
+        1234
+    ), "the same seed must give the same set of draws"
+
+
+def test_parallel_requests_unseeded_values_vary_between_calls():
+    """Without a seed, successive prompts must not replay the same draws."""
+    first, second = _parallel_draws(None, calls=2)
+    assert not set(first) & set(second), "unseeded calls must not repeat draws"
